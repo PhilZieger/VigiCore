@@ -1,0 +1,15 @@
+# Données locales (base, enregistrements, secrets) : jamais dans le dépôt
+data/
+server/data/
+.env
+*.log
+
+# Outils Windows et services privés
+*.bat
+relay/
+.idea/
+
+# Fichiers générés
+node_modules/
+dist/
+server/bin/

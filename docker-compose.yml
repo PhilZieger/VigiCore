@@ -1,0 +1,22 @@
+# VigiCore - déploiement Docker (Linux)
+# Réseau "host" : l'API doit joindre les caméras IP du réseau local (ONVIF, RTSP).
+# Site accessible sur http://IP_DU_SERVEUR:8080
+services:
+  api:
+    build: ./server
+    image: vigicore-api
+    container_name: vigicore-api
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      # Base SQLite, enregistrements, secret JWT : conservés entre les mises à jour
+      - ./data:/data
+
+  web:
+    build: ./web
+    image: vigicore-web
+    container_name: vigicore-web
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      - api
