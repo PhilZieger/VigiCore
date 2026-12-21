@@ -65,8 +65,9 @@ async function putStream(name: string, src: string): Promise<void> {
 
 // Enregistre une caméra : camN_raw lit la caméra, camN la relit en local avec audio transcodé en AAC
 // (les caméras envoient du G.711, illisible en MSE). Une seule session RTSP vers la caméra.
+// Transport TCP forcé : en UDP, les paquets perdus cassent les images H.265 (« Could not find ref with POC »).
 async function putCamera(cameraId: number, src: string): Promise<void> {
-  await putStream(rawStreamName(cameraId), src);
+  await putStream(rawStreamName(cameraId), `${src}#transport=tcp`);
   await putStream(
     go2rtcStreamName(cameraId),
     `ffmpeg:${RTSP_LOCAL}/${rawStreamName(cameraId)}#video=copy#audio=aac`,
