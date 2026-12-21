@@ -5,45 +5,40 @@ vue en direct (avec son), enregistrement continu, lecture chronologique, gestion
 
 ## Prérequis
 
-- **Node.js 22** ou plus récent
-- **FFmpeg** installé et accessible dans le PATH (ou chemin défini avec `FFMPEG_PATH`)
-- Windows : Visual Studio Build Tools peut être nécessaire pour `better-sqlite3` et `argon2` si aucun binaire n'est disponible
+- Un serveur **Linux** avec **Docker** et **Docker Compose** (ou **Arcane**)
+- Des caméras IP compatibles **ONVIF** sur le même réseau local que le serveur
 
-## Lancement rapide (Windows)
+## Installation avec Docker (Arcane)
 
-Double-cliquer sur `start-vigicore.bat`. Il installe les dépendances au premier lancement, démarre l'API (port 4000) et le site (port 5173), puis ouvre le navigateur.
+1. Dans Arcane, créez un projet et collez le contenu de `docker-compose.yml` (ou clonez ce dépôt et pointez Arcane vers le dossier).
+2. Lancez le projet. La première construction des images peut prendre plusieurs minutes.
+3. Ouvrez le site dans un navigateur : **http://IP_DU_SERVEUR:8080**
 
 Au premier accès, l'assistant de configuration demande de créer le compte administrateur.
 
-## Lancement manuel
+Sans Arcane, la même chose se fait avec `docker compose up -d --build` depuis le dossier du projet.
+
+Les données sont conservées dans le dossier `data/` à côté du `docker-compose.yml`. Elles survivent aux mises à jour.
+
+## Mise à jour
 
 ```bash
-cd server && npm install && npm run dev
-cd web && npm install && npm run dev
+git pull
+docker compose up -d --build
 ```
 
-Le site est ensuite disponible sur http://localhost:5173.
+Dans Arcane, relancez le projet avec l'option de reconstruction des images.
 
-## Configuration
+## Réseau
 
-Variables d'environnement facultatives (modèle dans `server/.env.example`, à définir dans le système ou avant le lancement de l'API) :
-
-| Variable | Défaut | Rôle |
-|---|---|---|
-| `PORT` | `4000` | Port de l'API |
-| `HOST` | `0.0.0.0` | Adresse d'écoute |
-| `VIGICORE_DATA_DIR` | `server/data` | Dossier des données (base, enregistrements, journaux) |
-| `JWT_SECRET` | généré | Secret de connexion. Si absent, un secret aléatoire est créé dans `data/jwt-secret.txt` |
-| `CORS_ORIGIN` | `http://localhost:5173` | Origine autorisée pour le site |
-| `FFMPEG_PATH` | `ffmpeg` | Chemin vers l'exécutable FFmpeg |
+Les conteneurs utilisent le réseau de l'hôte (`network_mode: host`) pour joindre les caméras du réseau local. Le site répond sur le port **8080** et l'API reste interne au serveur. Si le port 8080 est déjà utilisé, modifiez-le dans `web/nginx.conf` et dans `docker-compose.yml`.
 
 ## Reconnaissance (personnes, véhicules)
 
-- Modèle YOLO11s au format ONNX, exécuté en local par `onnxruntime-node` (aucun Python requis).
-- Le modèle doit être placé dans `server/data/models/yolo11s.onnx` (~38 Mo). Il n'est pas téléchargé automatiquement : exportez-le une fois avec `pip install ultralytics` puis `yolo export model=yolo11s.pt format=onnx`, et copiez le fichier `yolo11s.onnx` généré dans ce dossier.
+- Modèle YOLO11s inclus dans le projet, exécuté en local (aucun service externe, aucun Python).
 - Activable par caméra dans la fenêtre de détail d'une caméra (onglet « Détection »), avec une fréquence d'analyse (250 ms à 10 s, 1 s par défaut).
 - Une seule connexion RTSP par caméra est partagée entre le direct, l'enregistrement et la détection (beaucoup de caméras limitent les sessions simultanées). La détection reçoit des images réduites à 4 images/s depuis ce même flux.
-- Fonctionne sur CPU, mais chaque caméra analysée consomme du processeur : limitez le nombre de caméras analysées et l'intervalle si la machine peine. Le flux secondaire est recommandé.
+- Fonctionne sur CPU, mais chaque caméra analysée consomme du processeur : limitez le nombre de caméras analysées et l'intervalle si le serveur peine. Le flux secondaire est recommandé.
 - Classes détectées : personne, vélo, voiture, moto, bus, camion.
 
 ## Utilisateurs et rôles
@@ -62,7 +57,7 @@ L'URL du webhook est un secret : elle est masquée dans l'interface et l'API.
 
 ## Données
 
-Tout est stocké dans `server/data/` :
+Tout est stocké dans le dossier `data/` du projet :
 
 - `vigicore.db` : caméras, comptes, réglages
 - `recordings/<id>/` : enregistrements vidéo par caméra
@@ -71,8 +66,8 @@ Tout est stocké dans `server/data/` :
 
 Supprimer une caméra supprime aussi ses enregistrements.
 
-Pour tout effacer et repartir de zéro, fermer les fenêtres VigiCore puis lancer `reset-vigicore.bat` et taper `OUI`.
+Pour tout effacer et repartir de zéro : arrêtez le projet, supprimez le dossier `data/`, puis relancez-le.
 
 ## Sauvegarde et partage
 
-Ne jamais publier le dossier `server/data/` ni `jwt-secret.txt` : il contient les mots de passe des caméras et des comptes.
+Ne jamais publier le dossier `data/` : il contient les mots de passe des caméras et des comptes.
