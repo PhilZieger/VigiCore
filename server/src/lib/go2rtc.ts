@@ -5,6 +5,7 @@ import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { rtspWithCredentials } from './onvif.js';
 import { appendLog } from './logs.js';
+import { cachedCodec, saveCodec, videoCodec } from './codec.js';
 
 // go2rtc : une seule connexion par caméra. Il sert le direct (WebSocket/MSE) et fournit un RTSP local
 // que ffmpeg (HLS, détection, enregistrement) lit à la place de la caméra.
@@ -67,12 +68,17 @@ async function putStream(name: string, src: string): Promise<void> {
 // Enregistre une caméra : camN_raw lit la caméra, camN la relit en local avec audio transcodé en AAC
 // (les caméras envoient du G.711, illisible en MSE). Une seule session RTSP vers la caméra.
 // Transport TCP forcé : en UDP, les paquets perdus cassent les images H.265 (« Could not find ref with POC »).
+// Vidéo H.265 transcodée en H.264 : le navigateur ne décode pas le H.265 en MSE. H.264 : copie directe.
 async function putCamera(cameraId: number, src: string): Promise<void> {
   appendLog(`live-${cameraId}.log`, 'Enregistrement go2rtc (TCP forcé pour le flux brut)');
   await putStream(rawStreamName(cameraId), `${src}#transport=tcp`);
+  const codec = cachedCodec(cameraId, src) ?? (await videoCodec(src));
+  if (codec) saveCodec(cameraId, src, codec);
+  const video = codec === 'h264' ? 'copy' : 'h264';
+  appendLog(`live-${cameraId}.log`, `Codec vidéo ${codec ?? 'inconnu'} : direct en ${video === 'copy' ? 'copie' : 'H.264 (transcodé)'}`);
   await putStream(
     go2rtcStreamName(cameraId),
-    `ffmpeg:${RTSP_LOCAL}/${rawStreamName(cameraId)}#video=copy#audio=aac`,
+    `ffmpeg:${RTSP_LOCAL}/${rawStreamName(cameraId)}#video=${video}#audio=aac`,
   );
   registered.set(cameraId, src);
 }

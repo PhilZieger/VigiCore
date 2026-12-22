@@ -1,10 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { openLog } from './logs.js';
 import { feedInputUrl } from './go2rtc.js';
+import { cachedCodec, saveCodec, videoCodec } from './codec.js';
 
 // Taille des images envoyées à la détection (16:9, letterbox depuis le flux)
 export const FRAME_W = 1280;
@@ -85,67 +85,9 @@ function isNeeded(t: Target): boolean {
   return Date.now() - t.lastAccess <= IDLE_TIMEOUT_MS || t.record || t.detect || t.motion;
 }
 
-const ffprobePath = config.ffmpegPath.replace(/ffmpeg(\.exe)?$/i, (m) => m.replace('ffmpeg', 'ffprobe'));
-const codecCache = new Map<string, Promise<string | null>>();
-
-// Cache disque du codec par caméra : évite la sonde RTSP au démarrage du serveur.
-// L'empreinte (hash de l'URL) évite de stocker les identifiants et invalide le cache si l'URL change.
-const codecCacheFile = path.join(config.dataDir, 'codec-cache.json');
-interface CodecEntry {
-  fingerprint: string;
-  codec: string;
-}
-const urlFingerprint = (url: string) => crypto.createHash('sha256').update(url).digest('hex');
-
-function readCodecCache(): Record<string, CodecEntry> {
-  try {
-    return JSON.parse(fs.readFileSync(codecCacheFile, 'utf8')) as Record<string, CodecEntry>;
-  } catch {
-    return {};
-  }
-}
-
-function writeCodecCache(cache: Record<string, CodecEntry>) {
-  try {
-    fs.writeFileSync(codecCacheFile, JSON.stringify(cache, null, 2));
-  } catch {
-    // Cache non écrit : le codec sera simplement re-sondé au prochain démarrage
-  }
-}
-
-// Codec vidéo du flux (ex. "h264", "hevc"), mis en cache par URL ; null si la caméra est injoignable
-function videoCodec(url: string): Promise<string | null> {
-  let pending = codecCache.get(url);
-  if (!pending) {
-    pending = new Promise<string | null>((resolve) => {
-      const proc = spawn(
-        ffprobePath,
-        ['-v', 'error', '-rtsp_transport', 'tcp', '-select_streams', 'v:0',
-          '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', url],
-        { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true },
-      );
-      let out = '';
-      proc.stdout.on('data', (d: Buffer) => (out += d.toString()));
-      const timer = setTimeout(() => proc.kill(), 15_000);
-      proc.on('error', () => {
-        clearTimeout(timer);
-        resolve(null);
-      });
-      proc.on('close', (code) => {
-        clearTimeout(timer);
-        resolve(code === 0 && out.trim() ? out.trim().toLowerCase() : null);
-      });
-    }).then((codec) => {
-      if (!codec) codecCache.delete(url);
-      return codec;
-    });
-    codecCache.set(url, pending);
-  }
-  return pending;
-}
-
 function startFeed(cameraId: number, t: Target, copyVideo: boolean) {
   const url = t.url!;
+  const input = feedInputUrl(cameraId, url);
   const dir = streamDirFor(cameraId);
   fs.mkdirSync(dir, { recursive: true });
   removeStaleFiles(dir);
@@ -156,8 +98,8 @@ function startFeed(cameraId: number, t: Target, copyVideo: boolean) {
   const pipeH = t.detect ? FRAME_H : MOTION_FRAME_H;
   const pipeBytes = pipeW * pipeH * 3;
 
-  // H.264 : copie directe (aucun réencodage, très peu de CPU). Autres codecs (H.265...) : réencodage H.264.
-  const videoArgs = copyVideo
+  // H.264 : copie directe. Lu depuis go2rtc (déjà en H.264) : copie aussi. Autres codecs : réencodage H.264.
+  const videoArgs = copyVideo || input !== url
     ? ['-c:v', 'copy']
     : [
         '-c:v', 'libx264',
@@ -176,7 +118,7 @@ function startFeed(cameraId: number, t: Target, copyVideo: boolean) {
     '-probesize', '500000',
     '-analyzeduration', '1000000',
     '-rtsp_transport', 'tcp',
-    '-i', feedInputUrl(cameraId, url),
+    '-i', input,
     // Direct : segments HLS de 2 s, coupés aux images clés de la caméra (ou toutes les 2 s si réencodage)
     '-map', '0:v:0',
     ...videoArgs,
@@ -287,11 +229,10 @@ function reconcile(cameraId: number) {
   if (retryTimers.has(cameraId) || starting.has(cameraId)) return;
 
   // Codec déjà connu pour cette URL : démarrage immédiat, sans session RTSP de sonde
-  const fingerprint = urlFingerprint(t.url);
-  const cached = readCodecCache()[String(cameraId)];
-  if (cached && cached.fingerprint === fingerprint) {
-    console.log(`[stream] caméra ${cameraId} : codec ${cached.codec} (cache)`);
-    startFeed(cameraId, t, cached.codec === 'h264');
+  const cached = cachedCodec(cameraId, t.url);
+  if (cached) {
+    console.log(`[stream] caméra ${cameraId} : codec ${cached} (cache)`);
+    startFeed(cameraId, t, cached === 'h264');
     return;
   }
 
@@ -301,11 +242,8 @@ function reconcile(cameraId: number) {
     // Vérifie l'état actuel : il a pu changer pendant la sonde
     const current = targets.get(cameraId);
     if (!current || !current.url || !isNeeded(current) || feeds.has(cameraId)) return;
-    if (codec) {
-      const cache = readCodecCache();
-      cache[String(cameraId)] = { fingerprint: urlFingerprint(current.url), codec };
-      writeCodecCache(cache);
-    }
+    if (codec) saveCodec(cameraId, current.url!, codec);
+    // Lu depuis go2rtc (déjà en H.264) : la copie est gérée dans startFeed
     const copyVideo = codec === 'h264';
     console.log(`[stream] caméra ${cameraId} : codec ${codec ?? 'inconnu'}, ${copyVideo ? 'copie directe' : 'réencodage'}`);
     startFeed(cameraId, current, copyVideo);
