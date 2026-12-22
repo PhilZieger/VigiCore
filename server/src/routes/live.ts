@@ -19,6 +19,19 @@ const MAX_BACKLOG_BYTES = 4 * 1024 * 1024;
 
 // Relais WebSocket vers go2rtc (fMP4 pour MSE). go2rtc n'est jamais exposé directement : tout passe par l'authentification.
 export async function liveRoutes(app: FastifyInstance) {
+  // Événements du lecteur navigateur (bascule MSE/HLS, erreurs) : écrits dans live-N.log avec le reste du diagnostic
+  app.post<{ Params: { id: string }; Body: { message?: unknown } }>(
+    '/api/live/:id/client-log',
+    { preHandler: [authenticate] },
+    async (request, reply) => {
+      const cameraId = Number(request.params.id);
+      const message = typeof request.body?.message === 'string' ? request.body.message.slice(0, 300) : '';
+      if (!Number.isInteger(cameraId) || !message) return reply.code(400).send({ error: 'Message invalide' });
+      appendLog(`live-${cameraId}.log`, `CLIENT ${message}`);
+      return reply.code(204).send();
+    },
+  );
+
   app.get<{ Params: { id: string } }>(
     '/api/live/:id/ws',
     { websocket: true, preHandler: [authenticate] },

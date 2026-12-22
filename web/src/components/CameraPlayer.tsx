@@ -59,6 +59,16 @@ const MSE_RETRY_MS = 20_000;
 const NO_DETECTIONS: Detection[] = [];
 const mseBlocked = (cameraId: number) => Date.now() - (mseFailed.get(cameraId) ?? -Infinity) < MSE_RETRY_MS;
 
+// Envoie un événement du lecteur au serveur (journal live-N.log). Silencieux en cas d'échec réseau.
+function clientLog(cameraId: number, message: string) {
+  fetch(`/api/live/${cameraId}/client-log`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message }),
+    keepalive: true,
+  }).catch(() => undefined);
+}
+
 
 function supportedMseCodecs(): string {
   if (typeof MediaSource === 'undefined') return '';
@@ -104,16 +114,18 @@ function startMse(
     video.playbackRate = 1;
     URL.revokeObjectURL(objectUrl);
   };
-  const fail = () => {
+  const fail = (reason: string) => {
     if (finished) return;
     finished = true;
+    clientLog(cameraId, `MSE échec : ${reason}`);
     cleanup();
     onFail();
   };
   // Reprise au direct (retard côté client ou coupure serveur) : pas un échec, on rouvre simplement le flux
-  const resync = () => {
+  const resync = (reason: string) => {
     if (finished) return;
     finished = true;
+    clientLog(cameraId, `MSE reprise : ${reason}`);
     cleanup();
     onResync();
   };
@@ -144,8 +156,8 @@ function startMse(
     if (sb || !mime || ms.readyState !== 'open') return;
     try {
       sb = ms.addSourceBuffer(mime);
-    } catch {
-      fail();
+    } catch (err) {
+      fail(`addSourceBuffer (${mime}) : ${(err as Error).message}`);
       return;
     }
     sb.addEventListener('updateend', pump);
@@ -155,29 +167,34 @@ function startMse(
 
   ms.addEventListener('sourceopen', openSource);
   video.src = objectUrl;
-  openTimer = window.setTimeout(fail, 8_000);
+  openTimer = window.setTimeout(() => fail('aucune image après 8 s'), 8_000);
 
   ws.onmessage = (event) => {
     if (typeof event.data === 'string') {
       const msg = JSON.parse(event.data) as { type: string; value?: string };
       if (msg.type === 'mse' && msg.value) {
         mime = msg.value;
+        clientLog(cameraId, `MSE codec négocié : ${msg.value}`);
         openSource();
       } else if (msg.type === 'error') {
-        fail();
+        fail(`go2rtc : ${msg.value ?? 'erreur inconnue'}`);
       }
       return;
     }
     queue.push(event.data as ArrayBuffer);
     if (queue.length > MAX_QUEUE) {
-      resync();
+      resync('file pleine');
       return;
     }
     pump();
   };
-  ws.onerror = fail;
-  ws.onclose = (event) => (event.code === 1013 ? resync() : fail());
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'mse', value: supportedMseCodecs() }));
+  ws.onerror = () => fail('erreur WebSocket');
+  ws.onclose = (event) =>
+    event.code === 1013 ? resync('retard client') : fail(`WebSocket fermé (code ${event.code}${event.reason ? `, ${event.reason}` : ''})`);
+  ws.onopen = () => {
+    clientLog(cameraId, `MSE WebSocket ouvert, codecs proposés : ${supportedMseCodecs() || 'aucun'}`);
+    ws.send(JSON.stringify({ type: 'mse', value: supportedMseCodecs() }));
+  };
 
   // Reste proche du direct sans gel : accélération douce (hystérésis), saut uniquement pour un vrai décalage.
   // Chaque saut de position vide le tampon et provoque un arrêt visible de l'image.
@@ -307,6 +324,7 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
             stopMse = null;
             mseFailed.set(cameraId, Date.now());
             useMse = false;
+            clientLog(cameraId, 'Repli sur HLS (direct indisponible 20 s)');
             start();
           },
           () => {
@@ -330,6 +348,7 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
         });
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return;
+          clientLog(cameraId, `HLS erreur fatale : type=${data.type}, détail=${data.details}${data.reason ? `, raison=${data.reason}` : ''}`);
           setStatus('error');
           hls?.destroy();
           hls = null;
@@ -362,6 +381,7 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
       }
       if (Date.now() - lastMove > 8_000 && (hls || stopMse)) {
         lastMove = Date.now();
+        clientLog(cameraId, `Lecture figée (${stopMse ? 'MSE' : 'HLS'}), relance du lecteur`);
         if (stopMse) {
           stopMse();
           stopMse = null;
