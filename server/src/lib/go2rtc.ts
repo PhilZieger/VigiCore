@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { rtspWithCredentials } from './onvif.js';
+import { appendLog } from './logs.js';
 
 // go2rtc : une seule connexion par caméra. Il sert le direct (WebSocket/MSE) et fournit un RTSP local
 // que ffmpeg (HLS, détection, enregistrement) lit à la place de la caméra.
@@ -40,7 +41,7 @@ function configFile(): string {
       'webrtc:',
       '  listen: "127.0.0.1:8555"',
       'log:',
-      '  level: warn',
+      '  level: info',
       '',
     ].join('\n'),
   );
@@ -67,6 +68,7 @@ async function putStream(name: string, src: string): Promise<void> {
 // (les caméras envoient du G.711, illisible en MSE). Une seule session RTSP vers la caméra.
 // Transport TCP forcé : en UDP, les paquets perdus cassent les images H.265 (« Could not find ref with POC »).
 async function putCamera(cameraId: number, src: string): Promise<void> {
+  appendLog(`live-${cameraId}.log`, 'Enregistrement go2rtc (TCP forcé pour le flux brut)');
   await putStream(rawStreamName(cameraId), `${src}#transport=tcp`);
   await putStream(
     go2rtcStreamName(cameraId),
@@ -83,7 +85,8 @@ export async function registerCamera(row: CameraRow): Promise<boolean> {
   try {
     await putCamera(row.id, src);
     return true;
-  } catch {
+  } catch (err) {
+    appendLog(`live-${row.id}.log`, `ERREUR enregistrement go2rtc: ${(err as Error).message}`);
     return false;
   }
 }

@@ -14,6 +14,7 @@ import { aiRoutes } from './routes/ai.js';
 import { userRoutes } from './routes/users.js';
 import { feedbackRoutes } from './routes/feedback.js';
 import { liveRoutes } from './routes/live.js';
+import { diagnosticsRoutes } from './routes/diagnostics.js';
 import websocket from '@fastify/websocket';
 
 export async function buildApp() {
@@ -53,6 +54,7 @@ export async function buildApp() {
   await app.register(userRoutes);
   await app.register(feedbackRoutes);
   await app.register(liveRoutes);
+  await app.register(diagnosticsRoutes);
 
   return app;
 }
