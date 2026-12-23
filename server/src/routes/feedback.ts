@@ -38,6 +38,7 @@ export async function feedbackRoutes(app: FastifyInstance) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          site: 'VigiCore',
           kind: parsed.data.kind,
           title: parsed.data.title,
           message: parsed.data.message,
