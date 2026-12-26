@@ -12,6 +12,15 @@ body {
   color: #e2e8f0;
 }
 
+/* Évite le zoom automatique d'iOS à la saisie */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 /* Plein écran d'une caméra (double-clic) */
 .cam-tile:fullscreen {
   display: flex;

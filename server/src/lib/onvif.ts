@@ -1,4 +1,5 @@
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import { Discovery, Onvif } from 'onvif';
 
@@ -27,15 +28,20 @@ const isOnvif = (device: unknown): device is Onvif =>
   typeof (device as Onvif).connect === 'function';
 
 const SCAN_PORTS = [80, 8080, 8000, 2020];
-const SCAN_CONCURRENCY = 128;
-const SCAN_TIMEOUT_MS = 800;
+const SCAN_CONCURRENCY = 512;
+const CONNECT_TIMEOUT_MS = 800;
+// Plus large : n'est appliqué qu'aux ports ouverts, donc sans effet sur la durée du balayage
+const SOAP_TIMEOUT_MS = 2000;
+// Réseaux virtuels de Docker, libvirt et WSL : aucune caméra ne s'y trouve
+const VIRTUAL_INTERFACE = /^(docker|br-|veth|virbr|vEthernet \(WSL)/;
 const SOAP_PROBE = `<?xml version="1.0" encoding="UTF-8"?>
 <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetSystemDateAndTime/></s:Body></s:Envelope>`;
 
 // Adresses IPv4 du sous-réseau local (/24 de chaque interface, hors soi-même)
 function localSubnetHosts(): string[] {
   const hosts = new Set<string>();
-  for (const addrs of Object.values(os.networkInterfaces())) {
+  for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
+    if (VIRTUAL_INTERFACE.test(name)) continue;
     for (const addr of addrs ?? []) {
       if (addr.family !== 'IPv4' || addr.internal) continue;
       const prefix = addr.address.split('.').slice(0, 3).join('.');
@@ -48,6 +54,20 @@ function localSubnetHosts(): string[] {
   return [...hosts];
 }
 
+function isPortOpen(host: string, port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    const done = (open: boolean) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(open);
+    };
+    const timer = setTimeout(() => done(false), CONNECT_TIMEOUT_MS);
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
+}
+
 // Un service ONVIF répond à GetSystemDateAndTime sans authentification par une enveloppe SOAP
 function isOnvifService(host: string, port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -57,7 +77,7 @@ function isOnvifService(host: string, port: number): Promise<boolean> {
         port,
         path: '/onvif/device_service',
         method: 'POST',
-        timeout: SCAN_TIMEOUT_MS,
+        timeout: SOAP_TIMEOUT_MS,
         headers: { 'Content-Type': 'application/soap+xml; charset=utf-8' },
       },
       (res) => {
@@ -81,20 +101,21 @@ async function scanSubnet(): Promise<DiscoveredDevice[]> {
   const targets = localSubnetHosts().flatMap((host) =>
     SCAN_PORTS.map((port) => ({ host, port })),
   );
-  const found: DiscoveredDevice[] = [];
+  const open: DiscoveredDevice[] = [];
   let next = 0;
   const worker = async () => {
     while (next < targets.length) {
       const target = targets[next++]!;
-      if (await isOnvifService(target.host, target.port)) found.push(target);
+      if (await isPortOpen(target.host, target.port)) open.push(target);
     }
   };
   await Promise.all(Array.from({ length: SCAN_CONCURRENCY }, worker));
-  return found;
+  const onvif = await Promise.all(open.map((t) => isOnvifService(t.host, t.port)));
+  return open.filter((_, i) => onvif[i]);
 }
 
 // Recherche WS-Discovery (multicast) puis balayage TCP/HTTP du sous-réseau
-export async function discoverDevices(timeoutMs = 5000): Promise<DiscoveredDevice[]> {
+export async function discoverDevices(timeoutMs = 2500): Promise<DiscoveredDevice[]> {
   const [wsd, scanned] = await Promise.all([
     Discovery.probe({ timeout: timeoutMs }).then(
       (found) =>

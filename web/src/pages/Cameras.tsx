@@ -417,9 +417,9 @@ function MotionThresholdField({ camera, saving, onChanged }: { camera: Camera; s
   const [error, setError] = useState<string | null>(null);
 
   const save = async () => {
-    const n = Math.round(Number(value));
-    if (!Number.isFinite(n) || n < 1 || n > 50) {
-      setError('Valeur entre 1 et 50 %');
+    const n = Math.round(Number(value) * 10) / 10;
+    if (!Number.isFinite(n) || n < 0.1 || n > 50) {
+      setError('Valeur entre 0,1 et 50 %');
       return;
     }
     if (n === camera.motionThreshold) return;
@@ -438,8 +438,9 @@ function MotionThresholdField({ camera, saving, onChanged }: { camera: Camera; s
       <div className="flex items-center gap-3">
         <input
           type="range"
-          min={1}
+          min={0.1}
           max={50}
+          step={0.1}
           value={value}
           disabled={saving}
           onChange={(e) => setValue(e.target.value)}
@@ -448,7 +449,7 @@ function MotionThresholdField({ camera, saving, onChanged }: { camera: Camera; s
           onKeyUp={save}
           className="flex-1"
         />
-        <span className="w-12 text-right text-sm">{value} %</span>
+        <span className="w-12 text-right text-sm">{Number(value).toLocaleString('fr-FR')} %</span>
       </div>
       <p className="text-xs text-slate-400">Plus le seuil est bas, plus la détection est sensible. Pour un ajustement précis, la valeur est enregistrée au relâchement.</p>
       {error && <p className="text-xs text-red-400">{error}</p>}

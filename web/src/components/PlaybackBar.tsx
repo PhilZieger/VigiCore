@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
-import type { Camera, Recording } from '../api';
+import type { Camera, MotionEvent, Recording } from '../api';
 import { DAY_MS, formatHour, toDateInput } from '../lib/time';
 
 // Couleurs des voies de la frise (classes complètes pour que Tailwind les génère)
@@ -12,6 +12,7 @@ interface Props {
   onDayChange: (day: string) => void;
   cameras: Camera[];
   recordings: Recording[];
+  motionEvents: MotionEvent[];
   dayStart: number;
   at: number | null;
   playing: boolean;
@@ -26,6 +27,7 @@ export default function PlaybackBar({
   onDayChange,
   cameras,
   recordings,
+  motionEvents,
   dayStart,
   at,
   playing,
@@ -70,6 +72,16 @@ export default function PlaybackBar({
     }
   }, [zoom]);
 
+  // Boutons de zoom (écrans tactiles), centrés sur l'instant affiché
+  const stepZoom = (direction: 1 | -1) => {
+    const el = scrollRef.current;
+    const next = ZOOMS[ZOOMS.indexOf(zoomRef.current) + direction];
+    if (!el || next === undefined) return;
+    const ratio = Math.min(Math.max(((at ?? Date.now()) - dayStart) / DAY_MS, 0), 1);
+    pendingAnchor.current = { ratio, px: el.clientWidth / 2 };
+    setZoom(next);
+  };
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -112,11 +124,19 @@ export default function PlaybackBar({
           onChange={(e) => e.target.value && onDayChange(e.target.value)}
           max={toDateInput(new Date())}
         />
-        <span className="ml-auto text-xs text-slate-500">Cliquez ou glissez sur la frise pour revoir un moment</span>
+        <div className="ml-auto flex gap-1 md:hidden">
+          <button onClick={() => stepZoom(-1)} className="h-9 w-9 rounded-lg bg-slate-800" aria-label="Dézoomer la frise">
+            −
+          </button>
+          <button onClick={() => stepZoom(1)} className="h-9 w-9 rounded-lg bg-slate-800" aria-label="Zoomer la frise">
+            +
+          </button>
+        </div>
+        <span className="ml-auto hidden md:inline text-xs text-slate-500">Cliquez ou glissez sur la frise pour revoir un moment</span>
       </div>
 
       <div className="flex gap-3">
-        <div className="w-28 shrink-0 space-y-1">
+        <div className="w-16 md:w-28 shrink-0 space-y-1">
           {cameras.map((c) => (
             <div key={c.id} className="h-5 flex items-center text-xs text-slate-400 truncate">
               {c.name}
@@ -147,6 +167,21 @@ export default function PlaybackBar({
                           />
                         );
                       })}
+                    {motionEvents
+                      .filter((m) => m.cameraId === c.id)
+                      .map((m) => {
+                        const start = Math.max(Date.parse(m.startedAt), dayStart);
+                        const end = Math.min(Date.parse(m.endedAt), dayStart + DAY_MS);
+                        if (end < start) return null;
+                        return (
+                          <div
+                            key={`m${m.id}`}
+                            title={`Mouvement ${formatHour(start)} – ${formatHour(end)}`}
+                            className="absolute bottom-0 h-1 rounded-sm bg-orange-400"
+                            style={{ left: `${pct(start)}%`, width: `${Math.max(pct(end) - pct(start), 0.3)}%` }}
+                          />
+                        );
+                      })}
                   </div>
                 ))}
                 {at !== null && (
@@ -157,10 +192,10 @@ export default function PlaybackBar({
                 )}
               </div>
               <div className="relative h-4 mt-1 text-[10px] text-slate-500">
-                {labels.map((m) => (
+                {labels.map((m, i) => (
                   <span
                     key={m}
-                    className={`absolute whitespace-nowrap ${m === 1440 ? '-translate-x-full' : m === 0 ? '' : '-translate-x-1/2'}`}
+                    className={`absolute whitespace-nowrap ${i % 2 ? 'hidden md:inline' : ''} ${m === 1440 ? '-translate-x-full' : m === 0 ? '' : '-translate-x-1/2'}`}
                     style={{ left: `${(m / 1440) * 100}%` }}
                   >
                     {String(Math.floor(m / 60)).padStart(2, '0')}:{String(m % 60).padStart(2, '0')}

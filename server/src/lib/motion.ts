@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
+import { db } from '../db/index.js';
 import { openLog } from './logs.js';
 import { setMotionTarget, setRecordTarget } from './streams.js';
 
@@ -30,18 +31,31 @@ interface BufferFile {
   start: number;
 }
 
-interface CamState {
-  url: string;
+interface Sampler {
   threshold: number;
+  prev: Uint8Array | null;
+}
+
+interface CamState extends Sampler {
+  url: string;
   recDir: string;
   bufDir: string;
-  prev: Uint8Array | null;
   lastMotion: number;
-  event: { startedAt: number; preWall: number } | null;
+  event: { startedAt: number; preWall: number; dbId: number } | null;
   busy: Promise<void> | null;
 }
 
+// Caméra en enregistrement continu : seulement un journal des mouvements (aucun clip)
+interface LogCam extends Sampler {
+  lastMotion: number;
+  dbId: number | null;
+}
+
 const cams = new Map<number, CamState>();
+const logCams = new Map<number, LogCam>();
+
+const insertMotionEvent = db.prepare('INSERT INTO motion_events (camera_id, started_at, ended_at) VALUES (?, ?, ?)');
+const touchMotionEvent = db.prepare('UPDATE motion_events SET ended_at = ? WHERE id = ?');
 
 export const motionBufferDirFor = (cameraId: number) =>
   path.join(config.dataDir, 'motion-buffer', String(cameraId));
@@ -52,7 +66,10 @@ function bufferArgs(bufDir: string): string[] {
   return [
     '-map', '0:v:0',
     '-c:v', 'copy',
-    '-an',
+    '-map', '0:a:0?',
+    '-c:a', 'aac',
+    '-b:a', '64k',
+    '-ac', '1',
     '-f', 'segment',
     '-segment_time', String(BUFFER_SEGMENT_SECONDS),
     '-reset_timestamps', '1',
@@ -87,7 +104,7 @@ function lastIndexAtOrBefore(files: BufferFile[], t: number): number {
 }
 
 // Pourcentage de pixels ayant changé depuis l'image précédente (luminosité approchée)
-function changedPercent(st: CamState, frame: Buffer, width: number): number {
+function changedPercent(st: Sampler, frame: Buffer, width: number): number {
   const height = frame.length / (width * 3);
   const stepX = width / SAMPLE_W;
   const stepY = height / SAMPLE_H;
@@ -109,6 +126,14 @@ function changedPercent(st: CamState, frame: Buffer, width: number): number {
   return (changed / cur.length) * 100;
 }
 
+// Enregistre ou prolonge un événement de mouvement dans la base (utilisé par la frise)
+function recordMotion(cameraId: number, dbId: number | null, now: number): number {
+  const iso = new Date(now).toISOString();
+  if (dbId === null) return Number(insertMotionEvent.run(cameraId, iso, iso).lastInsertRowid);
+  touchMotionEvent.run(iso, dbId);
+  return dbId;
+}
+
 function onMotionFrame(cameraId: number, frame: Buffer, width: number) {
   const st = cams.get(cameraId);
   if (!st) return;
@@ -117,9 +142,22 @@ function onMotionFrame(cameraId: number, frame: Buffer, width: number) {
   if (percent < st.threshold) return;
   st.lastMotion = now;
   if (!st.event) {
-    st.event = { startedAt: now, preWall: now - PRE_ROLL_MS };
+    const dbId = recordMotion(cameraId, null, now);
+    st.event = { startedAt: now, preWall: now - PRE_ROLL_MS, dbId };
     console.log(`[motion] caméra ${cameraId} : mouvement détecté (${percent.toFixed(1)} %)`);
+  } else {
+    recordMotion(cameraId, st.event.dbId, now);
   }
+}
+
+// Journal seul (enregistrement continu) : un événement se termine après POST_ROLL_MS sans mouvement
+function onLogFrame(cameraId: number, frame: Buffer, width: number) {
+  const st = logCams.get(cameraId);
+  if (!st) return;
+  const now = Date.now();
+  if (changedPercent(st, frame, width) < st.threshold) return;
+  st.lastMotion = now;
+  st.dbId = recordMotion(cameraId, st.dbId, now);
 }
 
 // Concatène les segments du tampon (copie directe) en un seul MP4 dans le dossier des enregistrements
@@ -201,6 +239,9 @@ function pruneBuffer(st: CamState, now: number) {
 // Appelé chaque seconde : fin d'événement après POST_ROLL_MS sans mouvement, et nettoyage du tampon
 export function tickMotion() {
   const now = Date.now();
+  for (const st of logCams.values()) {
+    if (st.dbId !== null && now - st.lastMotion > POST_ROLL_MS) st.dbId = null;
+  }
   for (const [cameraId, st] of cams) {
     pruneBuffer(st, now);
     if (!st.event || st.busy) continue;
@@ -258,6 +299,26 @@ export function syncMotion(wanted: Map<number, MotionTarget>, recordingsDirFor: 
   }
 }
 
+// Caméras en enregistrement continu : analyse seule, pour journaliser les mouvements sur la frise
+export function syncMotionLog(wanted: Map<number, MotionTarget>) {
+  for (const [cameraId, target] of wanted) {
+    if (cams.has(cameraId)) continue;
+    let st = logCams.get(cameraId);
+    if (!st) {
+      st = { threshold: target.threshold, prev: null, lastMotion: 0, dbId: null };
+      logCams.set(cameraId, st);
+    }
+    st.threshold = target.threshold;
+    setMotionTarget(cameraId, target.url, (frame, width) => onLogFrame(cameraId, frame, width));
+  }
+
+  for (const cameraId of [...logCams.keys()]) {
+    if (wanted.has(cameraId)) continue;
+    logCams.delete(cameraId);
+    setMotionTarget(cameraId, null);
+  }
+}
+
 // Windows garde un verrou sur les segments tant que ffmpeg les écrit : on réessaie, sans jamais faire planter le serveur
 function removeBufferDir(dir: string, attempt = 0): void {
   try {
@@ -281,5 +342,6 @@ export async function stopMotion(): Promise<void> {
     if (st.busy) pending.push(st.busy);
   }
   cams.clear();
+  logCams.clear();
   await Promise.all(pending);
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
-import { api, ApiError, type Camera, type DetectionFrame, type Recording } from '../api';
+import { api, ApiError, type Camera, type DetectionFrame, type MotionEvent, type Recording } from '../api';
 import CameraPlayer from '../components/CameraPlayer';
 import RecordedPlayer from '../components/RecordedPlayer';
 import PlaybackBar from '../components/PlaybackBar';
@@ -70,6 +70,7 @@ export default function Live() {
   const [layout, setLayout] = useState<Layout>(readLayout);
   const [day, setDay] = useState(() => toDateInput(new Date()));
   const [recordings, setRecordings] = useState<Recording[]>([]);
+  const [motionEvents, setMotionEvents] = useState<MotionEvent[]>([]);
   // null = direct, sinon instant (ms) de la relecture
   const [at, setAt] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -97,14 +98,11 @@ export default function Live() {
   }, []);
 
   useEffect(() => {
-    const load = () =>
-      api
-        .recordings({
-          from: new Date(dayStart).toISOString(),
-          to: new Date(dayStart + DAY_MS).toISOString(),
-        })
-        .then(setRecordings)
-        .catch(() => undefined);
+    const range = { from: new Date(dayStart).toISOString(), to: new Date(dayStart + DAY_MS).toISOString() };
+    const load = () => {
+      api.recordings(range).then(setRecordings).catch(() => undefined);
+      api.motionEvents(range).then(setMotionEvents).catch(() => undefined);
+    };
     load();
     // Rafraîchit pendant que les segments s'enregistrent
     const timer = window.setInterval(load, 30_000);
@@ -315,8 +313,8 @@ export default function Live() {
 
   return (
     <div className="space-y-4 pb-4">
-      <div className="flex flex-wrap items-center gap-3 text-sm text-slate-400">
-        <span className="mr-auto">Barre du haut : déplacer · coin bas-droit : redimensionner · double-clic : agrandir / réduire</span>
+      <div className="hidden md:flex flex-wrap items-center gap-3 text-sm text-slate-400">
+        <span className="mr-auto hidden md:inline">Barre du haut : déplacer · coin bas-droit : redimensionner · double-clic : agrandir / réduire</span>
         <button onClick={resetLayout} className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700">
           Réinitialiser la disposition
         </button>
@@ -336,7 +334,7 @@ export default function Live() {
             <div
               key={c.id}
               data-cam-id={c.id}
-              className={`group cam-tile relative min-h-0 h-[240px] md:h-auto rounded-lg overflow-hidden ${
+              className={`group cam-tile relative min-h-0 aspect-video md:aspect-auto rounded-lg overflow-hidden ${
                 moving || resizing ? 'ring-2 ring-sky-500 z-10' : ''
               }`}
               style={wide ? { gridColumn: `span ${span.w}`, gridRow: `span ${span.h}` } : undefined}
@@ -361,7 +359,7 @@ export default function Live() {
                 )}
               </ZoomPan>
               <div
-                className="tile-tools absolute top-2 left-24 right-2 flex items-center gap-1 rounded-md bg-black/60 p-1 text-xs transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100"
+                className="tile-tools absolute top-2 left-24 right-2 hidden md:flex items-center gap-1 rounded-md bg-black/60 p-1 text-xs transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100"
                 onDoubleClick={stopDoubleClick}
               >
                 <div
@@ -407,6 +405,7 @@ export default function Live() {
         onDayChange={changeDay}
         cameras={ordered}
         recordings={recordings}
+        motionEvents={motionEvents}
         dayStart={dayStart}
         at={at}
         playing={playing}

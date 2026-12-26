@@ -18,6 +18,8 @@ function resolveJwtSecret(): string {
 export const config = {
   port: Number(process.env.PORT ?? 4000),
   host: process.env.HOST ?? '0.0.0.0',
+  // Proxys dont on croit l'en-tête X-Forwarded-For (adresses séparées par des virgules)
+  trustProxy: process.env.TRUST_PROXY ?? 'loopback',
   dataDir,
   dbPath: path.join(dataDir, 'vigicore.db'),
   jwtSecret: resolveJwtSecret(),

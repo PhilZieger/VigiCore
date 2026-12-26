@@ -41,6 +41,11 @@ function configFile(): string {
       '  listen: "127.0.0.1:8554"',
       'webrtc:',
       '  listen: "127.0.0.1:8555"',
+      // Profils du transcodage H.265 : analyse courte (démarrage rapide), 2 fils de décodage (chaque fil ajoute du retard)
+      // et images transmises au rythme de la caméra
+      'ffmpeg:',
+      '  h265in: "-fflags nobuffer -flags low_delay -probesize 1000000 -analyzeduration 300000 -timeout 5000000 -rtsp_transport tcp -threads 2 -i {input}"',
+      '  h264live: "-c:v libx264 -g 32 -profile:v high -level:v 4.1 -preset:v superfast -tune:v zerolatency -pix_fmt:v yuv420p -fps_mode passthrough"',
       'log:',
       '  level: info',
       '',
@@ -58,28 +63,34 @@ export function cameraInputUrl(row: CameraRow): string | null {
 // Flux brut (seule connexion vers la caméra) : camN_raw
 const rawStreamName = (cameraId: number) => `${go2rtcStreamName(cameraId)}_raw`;
 
-async function putStream(name: string, src: string): Promise<void> {
-  const res = await fetch(`${API}/api/streams?name=${encodeURIComponent(name)}&src=${encodeURIComponent(src)}`, {
-    method: 'PUT',
-  });
+async function putStream(name: string, ...sources: string[]): Promise<void> {
+  const query = new URLSearchParams({ name });
+  for (const src of sources) query.append('src', src);
+  const res = await fetch(`${API}/api/streams?${query}`, { method: 'PUT' });
   if (!res.ok) throw new Error(`go2rtc: enregistrement de ${name} refusé (${res.status})`);
 }
 
-// Enregistre une caméra : camN_raw lit la caméra, camN la relit en local avec audio transcodé en AAC
-// (les caméras envoient du G.711, illisible en MSE). Une seule session RTSP vers la caméra.
+// Enregistre une caméra dans go2rtc, avec l'audio transcodé en AAC (les caméras envoient du G.711, illisible en MSE).
+// Une seule session RTSP vidéo vers la caméra.
 // Transport TCP forcé : en UDP, les paquets perdus cassent les images H.265 (« Could not find ref with POC »).
-// Vidéo H.265 transcodée en H.264 : le navigateur ne décode pas le H.265 en MSE. H.264 : copie directe.
+// H.264 : go2rtc lit la caméra lui-même (démarrage immédiat), ffmpeg n'ajoute que l'audio.
+// Autres codecs : le navigateur ne les décode pas en MSE, camN_raw lit la caméra et ffmpeg transcode camN en H.264.
 async function putCamera(cameraId: number, src: string): Promise<void> {
-  appendLog(`live-${cameraId}.log`, 'Enregistrement go2rtc (TCP forcé pour le flux brut)');
-  await putStream(rawStreamName(cameraId), `${src}#transport=tcp`);
   const codec = cachedCodec(cameraId, src) ?? (await videoCodec(src));
   if (codec) saveCodec(cameraId, src, codec);
-  const video = codec === 'h264' ? 'copy' : 'h264';
-  appendLog(`live-${cameraId}.log`, `Codec vidéo ${codec ?? 'inconnu'} : direct en ${video === 'copy' ? 'copie' : 'H.264 (transcodé)'}`);
-  await putStream(
-    go2rtcStreamName(cameraId),
-    `ffmpeg:${RTSP_LOCAL}/${rawStreamName(cameraId)}#video=${video}#audio=aac`,
+  const name = go2rtcStreamName(cameraId);
+  appendLog(
+    `live-${cameraId}.log`,
+    `Enregistrement go2rtc, codec vidéo ${codec ?? 'inconnu'} : direct ${codec === 'h264' ? 'sans réencodage' : 'en H.264 (transcodé)'}`,
   );
+  if (codec === 'h264') {
+    await putStream(name, `${src}#transport=tcp`, `ffmpeg:${name}#audio=aac`);
+  } else {
+    await putStream(rawStreamName(cameraId), `${src}#transport=tcp`);
+    // Image et son dans deux processus séparés : réunis, le multiplexage retarde l'image d'environ 0,6 s
+    const raw = `ffmpeg:${RTSP_LOCAL}/${rawStreamName(cameraId)}`;
+    await putStream(name, `${raw}#video=h264live#input=h265in`, `${raw}#audio=aac#input=h265in`);
+  }
   registered.set(cameraId, src);
 }
 

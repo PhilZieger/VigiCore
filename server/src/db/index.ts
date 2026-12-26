@@ -51,6 +51,15 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_detection_events_camera_time ON detection_events (camera_id, started_at);
 
+  -- Mouvements détectés par analyse logicielle (affichés sur la frise, y compris en enregistrement continu)
+  CREATE TABLE IF NOT EXISTS motion_events (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    camera_id   INTEGER NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
+    started_at  TEXT NOT NULL,
+    ended_at    TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_motion_events_camera_time ON motion_events (camera_id, started_at);
+
   CREATE TABLE IF NOT EXISTS notification_channels (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     kind        TEXT NOT NULL CHECK (kind IN ('discord')),
@@ -89,4 +98,9 @@ for (const [column, type] of [
   if (!cameraColumns.includes(column)) {
     db.exec(`ALTER TABLE cameras ADD COLUMN ${column} ${type}`);
   }
+}
+// Seuil décimal (0,1 à 50 %) : colonne sans contrainte, car l'ancienne ne accepte que les entiers 1 à 50
+if (!cameraColumns.includes('motion_sensitivity')) {
+  db.exec('ALTER TABLE cameras ADD COLUMN motion_sensitivity REAL NOT NULL DEFAULT 5');
+  db.exec('UPDATE cameras SET motion_sensitivity = motion_threshold');
 }

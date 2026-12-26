@@ -202,12 +202,12 @@ function startMse(
     const buffered = video.buffered;
     if (!sb || !buffered.length) return;
     const lag = buffered.end(buffered.length - 1) - video.currentTime;
-    if (lag > 5) {
-      video.currentTime = buffered.end(buffered.length - 1) - 1;
+    if (lag > 2.5) {
+      video.currentTime = buffered.end(buffered.length - 1) - 0.5;
       video.playbackRate = 1;
-    } else if (lag > 1.2) {
-      video.playbackRate = 1.05;
-    } else if (lag < 0.5) {
+    } else if (lag > 0.8) {
+      video.playbackRate = 1.1;
+    } else if (lag < 0.4) {
       video.playbackRate = 1;
     }
   }, 500);
@@ -365,7 +365,28 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
       }
     };
 
+    // Le navigateur refuse de démarrer une vidéo avec le son tant qu'on n'a pas cliqué dans la page
+    // (après un rechargement par exemple) : on démarre alors en muet pour toujours avoir l'image
+    const ensurePlaying = () => {
+      if (!video.paused) return;
+      video.play().catch((err: Error) => {
+        if (err.name !== 'NotAllowedError' || video.muted) return;
+        clientLog(cameraId, 'Lecture avec son refusée par le navigateur : démarrage en muet');
+        video.muted = true;
+        setAudio((a) => ({ ...a, muted: true }));
+        video.play().catch(() => undefined);
+      });
+    };
+    video.addEventListener('canplay', ensurePlaying);
+
     start();
+    const startCheck = window.setTimeout(() => {
+      if (!video.paused && video.getVideoPlaybackQuality().totalVideoFrames > 0) return;
+      clientLog(
+        cameraId,
+        `Image absente après 10 s : pause=${video.paused}, readyState=${video.readyState}, images=${video.getVideoPlaybackQuality().totalVideoFrames}, position=${video.currentTime.toFixed(1)}, erreur=${video.error?.message ?? 'aucune'}`,
+      );
+    }, 10_000);
     // Chien de garde : si la vidéo ne progresse plus (playlist figée, segment manquant), on relance le lecteur
     let lastTime = -1;
     let lastMove = Date.now();
@@ -397,6 +418,8 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
     return () => {
       window.clearTimeout(retryTimer);
       window.clearInterval(watchdog);
+      window.clearTimeout(startCheck);
+      video.removeEventListener('canplay', ensurePlaying);
       stopMse?.();
       hls?.destroy();
     };
@@ -456,7 +479,7 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
         onDoubleClick={(e) => e.stopPropagation()}
       >
         {frames && (
-          <label className="flex items-center gap-1" title="Décale les boîtes IA pour compenser leur retard">
+          <label className="hidden sm:flex items-center gap-1" title="Décale les boîtes IA pour compenser leur retard">
             <span>Boîtes {boxOffset} ms</span>
             <input
               type="range"

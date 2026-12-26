@@ -15,12 +15,15 @@ import { userRoutes } from './routes/users.js';
 import { feedbackRoutes } from './routes/feedback.js';
 import { liveRoutes } from './routes/live.js';
 import { diagnosticsRoutes } from './routes/diagnostics.js';
+import { storageRoutes } from './routes/storage.js';
 import websocket from '@fastify/websocket';
 
 export async function buildApp() {
   const app = Fastify({
     logger: { level: process.env.LOG_LEVEL ?? 'info' },
     disableRequestLogging: true,
+    // Derrière nginx (même machine), l'adresse réelle du visiteur est dans X-Forwarded-For
+    trustProxy: config.trustProxy,
   });
 
   // Flux HLS et détections sollicités chaque seconde : on ne journalise que les erreurs pour ces routes
@@ -55,6 +58,7 @@ export async function buildApp() {
   await app.register(feedbackRoutes);
   await app.register(liveRoutes);
   await app.register(diagnosticsRoutes);
+  await app.register(storageRoutes);
 
   return app;
 }

@@ -4,11 +4,12 @@ import path from 'node:path';
 import { config } from '../config.js';
 import { db } from '../db/index.js';
 import { pruneBoxFiles } from './boxes.js';
+import { enforceStorageLimit } from './storage.js';
 import { rtspWithCredentials } from './onvif.js';
 import { openLog } from './logs.js';
 import { setRecordTarget } from './streams.js';
 import { isGateOpen, setGateListener } from './detection-gate.js';
-import { syncMotion, stopMotion, tickMotion, type MotionTarget } from './motion.js';
+import { syncMotion, syncMotionLog, stopMotion, tickMotion, type MotionTarget } from './motion.js';
 
 // Segments courts : chaque minute enregistrée est lisible presque tout de suite
 const SEGMENT_SECONDS = 60;
@@ -32,7 +33,7 @@ interface RecordableRow {
   record_rtsp_url: string | null;
   record_mode: 'continuous' | 'detection';
   record_source: 'ai' | 'motion';
-  motion_threshold: number;
+  motion_sensitivity: number;
   username: string;
   password: string;
 }
@@ -49,7 +50,11 @@ export const recordingsDirFor = (cameraId: number) =>
 const segmentOutput = (dir: string) => [
   '-map', '0:v:0',
   '-c:v', 'copy',
-  '-an',
+  // Audio en AAC (les caméras envoient souvent G.711, que MP4 ne sait pas stocker) ; absent = ignoré
+  '-map', '0:a:0?',
+  '-c:a', 'aac',
+  '-b:a', '64k',
+  '-ac', '1',
   '-f', 'segment',
   '-segment_time', String(SEGMENT_SECONDS),
   '-reset_timestamps', '1',
@@ -115,29 +120,38 @@ function stopRecorder(cameraId: number): Promise<void> {
 export function syncRecorders() {
   const rows = db
     .prepare(
-      `SELECT id, rtsp_url, live_rtsp_url, record_rtsp_url, record_mode, record_source, motion_threshold, username, password FROM cameras
+      `SELECT id, rtsp_url, live_rtsp_url, record_rtsp_url, record_mode, record_source, motion_sensitivity, username, password FROM cameras
        WHERE enabled = 1 AND record_enabled = 1 AND COALESCE(record_rtsp_url, live_rtsp_url, rtsp_url) IS NOT NULL`,
     )
     .all() as RecordableRow[];
 
   // Mode détection par mouvement : gérée par motion.ts (tampon permanent, sans IA ni porte)
   const motionWanted = new Map<number, MotionTarget>();
+  // Mode continu : analyse logicielle seule (journal des mouvements affiché sur la frise)
+  const motionLogWanted = new Map<number, MotionTarget>();
   const aiRows: RecordableRow[] = [];
   for (const row of rows) {
+    const liveUrl = row.live_rtsp_url ?? row.rtsp_url;
     if (row.record_mode === 'detection' && row.record_source === 'motion') {
-      const liveUrl = row.live_rtsp_url ?? row.rtsp_url;
       if (liveUrl) {
         motionWanted.set(row.id, {
           url: rtspWithCredentials(liveUrl, row.username, row.password),
-          threshold: row.motion_threshold,
+          threshold: row.motion_sensitivity,
         });
       }
     } else {
+      if (liveUrl && row.record_mode === 'continuous') {
+        motionLogWanted.set(row.id, {
+          url: rtspWithCredentials(liveUrl, row.username, row.password),
+          threshold: row.motion_sensitivity,
+        });
+      }
       aiRows.push(row);
     }
   }
   // Avant le reste : libère aussi les caméras qui viennent de changer de mode
   syncMotion(motionWanted, recordingsDirFor);
+  syncMotionLog(motionLogWanted);
 
   const wantedSeparate = new Set<number>();
   const wantedShared = new Set<number>();
@@ -232,7 +246,9 @@ export function pruneRecordings() {
     retention_days: number;
   }[];
   const remove = db.prepare('DELETE FROM recordings WHERE id = ?');
+  let maxRetentionDays = 0;
   for (const cam of cameras) {
+    maxRetentionDays = Math.max(maxRetentionDays, cam.retention_days);
     const cutoff = new Date(Date.now() - cam.retention_days * 86_400_000).toISOString();
     const old = db
       .prepare('SELECT id, file FROM recordings WHERE camera_id = ? AND started_at < ?')
@@ -243,16 +259,25 @@ export function pruneRecordings() {
     }
     pruneBoxFiles(cam.id, Date.parse(cutoff));
   }
+  db.prepare('DELETE FROM motion_events WHERE started_at < ?').run(
+    new Date(Date.now() - maxRetentionDays * 86_400_000).toISOString(),
+  );
+}
+
+// Index puis rotation : la limite d'espace s'applique sur des tailles à jour
+function indexAndRotate() {
+  indexRecordings();
+  enforceStorageLimit();
 }
 
 export function startRecorderService() {
   setGateListener(() => syncRecorders());
   syncRecorders();
-  indexRecordings();
   pruneRecordings();
+  indexAndRotate();
   timers.push(
     setInterval(syncRecorders, SYNC_INTERVAL_MS),
-    setInterval(indexRecordings, INDEX_INTERVAL_MS),
+    setInterval(indexAndRotate, INDEX_INTERVAL_MS),
     setInterval(pruneRecordings, RETENTION_INTERVAL_MS),
     setInterval(tickMotion, TICK_MOTION_INTERVAL_MS),
   );

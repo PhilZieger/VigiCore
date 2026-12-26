@@ -28,6 +28,7 @@ export default function Login({ onLogin }: Props) {
     <div className="min-h-screen flex items-center justify-center p-6">
       <form onSubmit={handleSubmit} className="w-full max-w-sm rounded-2xl bg-slate-900/70 border border-slate-800 p-8 shadow-2xl space-y-5">
         <div className="text-center">
+          <img src="/logo.svg" alt="" className="mx-auto mb-3 h-16 w-16" />
           <h1 className="text-2xl font-semibold">VigiCore</h1>
           <p className="text-slate-400 text-sm">Connecte-toi pour continuer</p>
         </div>

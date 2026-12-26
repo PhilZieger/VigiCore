@@ -23,7 +23,7 @@ const cameraFields = z.object({
   recordMode: z.enum(['continuous', 'detection']),
   // Déclencheur du mode détection : IA ou mouvement logiciel
   recordSource: z.enum(['ai', 'motion']),
-  motionThreshold: z.number().int().min(1).max(50),
+  motionThreshold: z.number().min(0.1).max(50).multipleOf(0.1),
   retentionDays: z.number().int().min(1).max(365),
   // Jeton ONVIF du profil ; null = revenir au profil par défaut
   liveProfile: z.string().max(100).nullable().optional(),
@@ -67,9 +67,8 @@ interface CameraRow {
   record_enabled: number;
   record_mode: 'continuous' | 'detection';
   record_source: 'ai' | 'motion';
-  motion_threshold: number;
-  retention_days: number;
-  detect_enabled: number;
+  motion_sensitivity: number;
+  retention_days: number;  detect_enabled: number;
   detect_interval_ms: number;
   notify_enabled: number;
   created_at: string;
@@ -91,7 +90,7 @@ const toDto = (row: CameraRow) => ({
   recordEnabled: row.record_enabled === 1,
   recordMode: row.record_mode,
   recordSource: row.record_source,
-  motionThreshold: row.motion_threshold,
+  motionThreshold: row.motion_sensitivity,
   retentionDays: row.retention_days,
   detectEnabled: row.detect_enabled === 1,
   detectIntervalMs: row.detect_interval_ms,
@@ -216,7 +215,7 @@ export async function cameraRoutes(app: FastifyInstance) {
     const c = parsed.data;
     const info = db
       .prepare(
-        `INSERT INTO cameras (name, host, onvif_port, username, password, rtsp_url, enabled, record_enabled, record_mode, record_source, motion_threshold, retention_days, detect_enabled, detect_interval_ms, notify_enabled)
+        `INSERT INTO cameras (name, host, onvif_port, username, password, rtsp_url, enabled, record_enabled, record_mode, record_source, motion_sensitivity, retention_days, detect_enabled, detect_interval_ms, notify_enabled)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
@@ -282,7 +281,7 @@ export async function cameraRoutes(app: FastifyInstance) {
       `UPDATE cameras SET
          name = ?, host = ?, onvif_port = ?, username = ?, password = ?,
          rtsp_url = ?, live_rtsp_url = ?, live_profile = ?, record_rtsp_url = ?, record_profile = ?,
-         enabled = ?, record_enabled = ?, record_mode = ?, record_source = ?, motion_threshold = ?, retention_days = ?,
+         enabled = ?, record_enabled = ?, record_mode = ?, record_source = ?, motion_sensitivity = ?, retention_days = ?,
          detect_enabled = ?, detect_interval_ms = ?, notify_enabled = ?, updated_at = datetime('now')
        WHERE id = ?`,
     ).run(
@@ -300,7 +299,7 @@ export async function cameraRoutes(app: FastifyInstance) {
       c.recordEnabled !== undefined ? (c.recordEnabled ? 1 : 0) : existing.record_enabled,
       c.recordMode ?? existing.record_mode,
       c.recordSource ?? existing.record_source,
-      c.motionThreshold ?? existing.motion_threshold,
+      c.motionThreshold ?? existing.motion_sensitivity,
       c.retentionDays ?? existing.retention_days,
       c.detectEnabled !== undefined ? (c.detectEnabled ? 1 : 0) : existing.detect_enabled,
       c.detectIntervalMs ?? existing.detect_interval_ms,

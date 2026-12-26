@@ -84,6 +84,46 @@ export async function recordingRoutes(app: FastifyInstance) {
     return rows.map(toDto);
   });
 
+  // Mouvements logiciels (journal, y compris en enregistrement continu) sur une plage
+  app.get<{ Querystring: { cameraId?: string; from?: string; to?: string } }>(
+    '/api/motion/events',
+    auth,
+    async (request, reply) => {
+      const parsed = listQuery.safeParse(request.query);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Paramètres invalides', details: parsed.error.issues });
+      }
+      const { cameraId, from, to } = parsed.data;
+      const conditions: string[] = [];
+      const params: (number | string)[] = [];
+      if (cameraId !== undefined) {
+        conditions.push('camera_id = ?');
+        params.push(cameraId);
+      }
+      if (to) {
+        conditions.push('started_at < ?');
+        params.push(new Date(to).toISOString());
+      }
+      if (from) {
+        conditions.push('ended_at >= ?');
+        params.push(new Date(from).toISOString());
+      }
+      const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+      const rows = db
+        .prepare(
+          `SELECT id, camera_id, started_at, ended_at FROM motion_events ${where}
+           ORDER BY started_at ASC LIMIT 2000`,
+        )
+        .all(...params) as { id: number; camera_id: number; started_at: string; ended_at: string }[];
+      return rows.map((r) => ({
+        id: r.id,
+        cameraId: r.camera_id,
+        startedAt: r.started_at,
+        endedAt: r.ended_at,
+      }));
+    },
+  );
+
   // Boîtes IA enregistrées sur une plage (affichage optionnel sur la lecture)
   app.get<{ Querystring: { cameraId?: string; from?: string; to?: string } }>(
     '/api/recordings/boxes',

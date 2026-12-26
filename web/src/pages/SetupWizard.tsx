@@ -60,12 +60,7 @@ export default function SetupWizard({ onDone }: Props) {
       <div className="w-full max-w-lg">
         {/* Logo */}
         <div className="flex flex-col items-center mb-8">
-          <div className="h-16 w-16 rounded-2xl bg-gradient-to-br from-sky-400 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-900/40">
-            <svg viewBox="0 0 24 24" className="h-9 w-9 text-white" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M2 7h13v10H2z" strokeLinejoin="round" />
-              <path d="m15 10 7-4v12l-7-4" strokeLinejoin="round" />
-            </svg>
-          </div>
+          <img src="/logo.svg" alt="" className="h-16 w-16 rounded-2xl shadow-lg shadow-sky-900/40" />
           <h1 className="mt-4 text-3xl font-semibold tracking-tight">VigiCore</h1>
           <p className="text-slate-400 text-sm">Configuration initiale</p>
         </div>

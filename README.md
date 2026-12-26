@@ -22,6 +22,8 @@ Les données sont conservées dans le dossier `data/` à côté du `docker-compo
 
 ## Mise à jour
 
+La mise à jour conserve le dossier `data/` (caméras, comptes, réglages, enregistrements). Ne le supprimez pas. Par précaution, copiez-le avant de mettre à jour. Les nouveautés de chaque version sont dans [CHANGELOG.md](CHANGELOG.md).
+
 ```bash
 git pull
 docker compose up -d --build
@@ -47,6 +49,10 @@ Trois rôles : **Administrateur** (tout, dont la gestion des comptes), **Opérat
 
 Le menu **Utilisateurs** (administrateur) permet de créer, changer le rôle, réinitialiser le mot de passe et supprimer un compte. Garde-fous : impossible de se supprimer ou de changer son propre rôle, et impossible de supprimer ou rétrograder le dernier administrateur. Chaque utilisateur peut changer son mot de passe dans la section **Mon compte**. Un changement de rôle ou une suppression prend effet immédiatement.
 
+### Protection de la connexion
+
+Après 5 mots de passe erronés pour un identifiant (ou 20 essais depuis une même adresse IP), la connexion depuis cette adresse est bloquée 15 minutes. Le compteur est remis à zéro au redémarrage du serveur. Derrière un reverse proxy situé sur une autre machine, indiquez son adresse dans la variable `TRUST_PROXY` (par exemple `loopback,192.168.1.10`) pour que chaque visiteur soit compté séparément.
+
 ## Notifications (Discord)
 
 1. Dans Discord, ouvrez le salon voulu → Modifier le salon → Intégrations → Webhooks → Nouveau webhook → Copier l'URL.
@@ -67,6 +73,24 @@ Tout est stocké dans le dossier `data/` du projet :
 Supprimer une caméra supprime aussi ses enregistrements.
 
 Pour tout effacer et repartir de zéro : arrêtez le projet, supprimez le dossier `data/`, puis relancez-le.
+
+## Espace disque
+
+Menu Administration → Stockage (administrateur) :
+
+- **Espace maximal des enregistrements** : illimité par défaut (0).
+- **Espace à garder libre sur le disque** : 2 Go par défaut (0 pour désactiver). Si vous mettez à jour une installation qui contient déjà des vidéos, il reste désactivé tant que vous ne l'activez pas.
+
+Quand une limite est atteinte, les enregistrements les plus anciens, toutes caméras confondues, sont supprimés et l'enregistrement continue. Attention : si d'autres fichiers remplissent le disque, VigiCore supprime aussi ses anciens enregistrements pour garder l'espace libre demandé.
+
+## Application sur téléphone (PWA)
+
+VigiCore peut s'installer comme une application, avec son icône sur l'écran d'accueil :
+
+- **Android (Chrome)** : menu ☰ → « Installer l'application » (ou menu ⋮ du navigateur → « Installer l'application »).
+- **iPhone / iPad (Safari)** : bouton Partager → « Sur l'écran d'accueil ».
+
+Sur Android, l'installation complète **exige HTTPS** (par exemple un reverse proxy avec un certificat, comme Nginx Proxy Manager ou Caddy). En `http://IP:8080`, on n'obtient qu'un raccourci. Si le reverse proxy est sur une autre machine, définissez aussi `TRUST_PROXY`. L'application a besoin du serveur : elle ne fonctionne pas hors ligne.
 
 ## Sauvegarde et partage
 

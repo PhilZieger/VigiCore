@@ -15,7 +15,7 @@ export async function onvifRoutes(app: FastifyInstance) {
   const writer = { preHandler: [authenticate, requireRole('admin', 'operator')] };
 
   app.post('/api/onvif/discover', writer, async () => {
-    const devices = await discoverDevices(5000);
+    const devices = await discoverDevices();
     const known = new Set(
       (db.prepare('SELECT host FROM cameras').all() as { host: string }[]).map((r) => r.host),
     );

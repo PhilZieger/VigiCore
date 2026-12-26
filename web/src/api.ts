@@ -119,6 +119,10 @@ export const api = {
     return request<Recording[]>(`/api/recordings${suffix}`);
   },
   deleteRecording: (id: number) => request<null>(`/api/recordings/${id}`, { method: 'DELETE' }),
+  motionEvents: (params: { from: string; to: string }) => {
+    const qs = new URLSearchParams({ from: params.from, to: params.to });
+    return request<MotionEvent[]>(`/api/motion/events?${qs}`);
+  },
   recordingBoxes: (params: { cameraId: number; from: string; to: string }) => {
     const qs = new URLSearchParams({
       cameraId: String(params.cameraId),
@@ -131,6 +135,9 @@ export const api = {
   aiSettings: () => request<AiSettingsResponse>('/api/ai/settings'),
   updateAiSettings: (input: AiSettingsInput) =>
     request<AiSettingsResponse>('/api/ai/settings', { method: 'PUT', body: JSON.stringify(input) }),
+  storage: () => request<StorageStatus>('/api/storage'),
+  updateStorage: (input: { maxGb: number; minFreeGb: number }) =>
+    request<StorageStatus>('/api/storage', { method: 'PUT', body: JSON.stringify(input) }),
   notificationChannels: () => request<NotificationChannel[]>('/api/notifications/channels'),
   createNotificationChannel: (input: { name: string; target: string; enabled?: boolean }) =>
     request<NotificationChannel>('/api/notifications/channels', {
@@ -210,6 +217,22 @@ export interface Recording {
   startedAt: string;
   endedAt: string;
   sizeBytes: number;
+}
+
+export interface StorageStatus {
+  maxGb: number;
+  minFreeGb: number;
+  usedBytes: number;
+  freeBytes: number;
+  totalBytes: number;
+  oldestRecordingAt: string | null;
+}
+
+export interface MotionEvent {
+  id: number;
+  cameraId: number;
+  startedAt: string;
+  endedAt: string;
 }
 
 export interface Camera {

@@ -15,6 +15,24 @@ const BOXES_KEY = 'vigicore-playback-boxes';
 // Une boîte n'est affichée que si sa trame est récente (évite de garder une boîte figée)
 const BOX_MAX_AGE_MS = 1000;
 
+// Son de la lecture (muet par défaut, comme le live), mémorisé dans le navigateur
+const AUDIO_KEY = 'vigicore-playback-audio';
+
+function loadAudio(): { muted: boolean; volume: number } {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(AUDIO_KEY) ?? 'null');
+    if (parsed && typeof parsed === 'object') {
+      return {
+        muted: parsed.muted ?? true,
+        volume: typeof parsed.volume === 'number' ? parsed.volume : 1,
+      };
+    }
+  } catch {
+    // Valeur invalide : on garde les valeurs par défaut
+  }
+  return { muted: true, volume: 1 };
+}
+
 // Lecture d'un segment enregistré, calée sur l'heure choisie dans la frise
 export default function RecordedPlayer({ name, recording, at, playing, onVideoSize }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -22,6 +40,7 @@ export default function RecordedPlayer({ name, recording, at, playing, onVideoSi
   const latest = useRef({ at, playing, recording });
   latest.current = { at, playing, recording };
   const [showBoxes, setShowBoxes] = useState(() => localStorage.getItem(BOXES_KEY) === '1');
+  const [audio, setAudio] = useState(loadAudio);
   const [boxFrames, setBoxFrames] = useState<BoxFrame[]>([]);
   const [shown, setShown] = useState<Detection[]>([]);
   const [videoAspect, setVideoAspect] = useState(16 / 9);
@@ -30,6 +49,15 @@ export default function RecordedPlayer({ name, recording, at, playing, onVideoSi
   useEffect(() => {
     localStorage.setItem(BOXES_KEY, showBoxes ? '1' : '0');
   }, [showBoxes]);
+
+  // Applique le son à chaque nouveau segment (la balise vidéo est recréée par key)
+  useEffect(() => {
+    localStorage.setItem(AUDIO_KEY, JSON.stringify(audio));
+    const video = videoRef.current;
+    if (!video) return;
+    video.muted = audio.muted;
+    video.volume = audio.volume;
+  }, [audio, recording?.id]);
 
   // Chargement des boîtes du segment (seulement si l'affichage est activé)
   useEffect(() => {
@@ -128,7 +156,6 @@ export default function RecordedPlayer({ name, recording, at, playing, onVideoSi
           key={recording.id}
           ref={videoRef}
           src={`/api/recordings/${recording.id}/file`}
-          muted
           playsInline
           onLoadedMetadata={onLoaded}
           onResize={(e) => {
@@ -172,6 +199,31 @@ export default function RecordedPlayer({ name, recording, at, playing, onVideoSi
         <span className={`w-2 h-2 rounded-full ${recording ? 'bg-sky-400' : 'bg-slate-600'}`} />
         {name}
       </div>
+      {recording && (
+        <div className="absolute bottom-2 left-2 z-10 flex items-center gap-2 px-2 py-1 rounded-md bg-black/60 border border-slate-700 text-xs">
+          <button
+            type="button"
+            onClick={() => setAudio((a) => ({ ...a, muted: !a.muted }))}
+            title={audio.muted ? 'Activer le son' : 'Couper le son'}
+            className="text-sm leading-none"
+          >
+            {audio.muted || audio.volume === 0 ? '🔇' : '🔊'}
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={audio.volume}
+            onChange={(e) => {
+              const volume = Number(e.target.value);
+              setAudio({ volume, muted: volume === 0 });
+            }}
+            className="w-20 accent-sky-400"
+            aria-label="Volume"
+          />
+        </div>
+      )}
       {recording && (
         <button
           type="button"
