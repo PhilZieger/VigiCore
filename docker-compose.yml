@@ -2,9 +2,10 @@
 # Réseau "host" : l'API doit joindre les caméras IP du réseau local (ONVIF, RTSP).
 # Site accessible sur http://IP_DU_SERVEUR:8080
 # Les images sont construites directement depuis GitHub : ce fichier suffit seul (Arcane).
+# La branche « stable » ne contient que les versions publiées (releases).
 services:
   api:
-    build: https://github.com/PhilZieger/VigiCore.git#main:server
+    build: https://github.com/PhilZieger/VigiCore.git#stable:server
     image: vigicore-api
     container_name: vigicore-api
     network_mode: host
@@ -14,7 +15,7 @@ services:
       - ./data:/data
 
   web:
-    build: https://github.com/PhilZieger/VigiCore.git#main:web
+    build: https://github.com/PhilZieger/VigiCore.git#stable:web
     image: vigicore-web
     container_name: vigicore-web
     network_mode: host

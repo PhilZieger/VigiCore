@@ -22,6 +22,8 @@ Les données sont conservées dans le dossier `data/` à côté du `docker-compo
 
 ## Mise à jour
 
+Docker installe uniquement la dernière version publiée (branche `stable`). Si votre `docker-compose.yml` contient `#main`, remplacez-le une fois par `#stable`.
+
 La mise à jour conserve le dossier `data/` (caméras, comptes, réglages, enregistrements). Ne le supprimez pas. Par précaution, copiez-le avant de mettre à jour. Les nouveautés de chaque version sont dans [CHANGELOG.md](CHANGELOG.md).
 
 ```bash
@@ -91,6 +93,14 @@ VigiCore peut s'installer comme une application, avec son icône sur l'écran d'
 - **iPhone / iPad (Safari)** : bouton Partager → « Sur l'écran d'accueil ».
 
 Sur Android, l'installation complète **exige HTTPS** (par exemple un reverse proxy avec un certificat, comme Nginx Proxy Manager ou Caddy). En `http://IP:8080`, on n'obtient qu'un raccourci. Si le reverse proxy est sur une autre machine, définissez aussi `TRUST_PROXY`. L'application a besoin du serveur : elle ne fonctionne pas hors ligne.
+
+## Publier une version (mainteneur)
+
+Les commits poussés sur `main` ne sont pas distribués. Pour publier la version `X.Y.Z` : mettre à jour `CHANGELOG.md` et les `package.json`, pousser `main`, créer le tag et la release `vX.Y.Z`, puis déplacer `stable` :
+
+```bash
+git push origin "vX.Y.Z^{}:refs/heads/stable"
+```
 
 ## Sauvegarde et partage
 
