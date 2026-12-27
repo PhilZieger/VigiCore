@@ -66,7 +66,37 @@ export interface FeedbackContext {
   gpu: string | null;
 }
 
+export interface PtzInfo {
+  supported: boolean;
+  panTilt: boolean;
+  zoom: boolean;
+  home: boolean;
+}
+
+export interface PtzVelocity {
+  pan: number;
+  tilt: number;
+  zoom: number;
+}
+
+export interface PtzPreset {
+  token: string;
+  name: string;
+}
+
 export const api = {
+  ptzInfo: (id: number) => request<PtzInfo>(`/api/cameras/${id}/ptz`),
+  ptzMove: (id: number, velocity: PtzVelocity) =>
+    request(`/api/cameras/${id}/ptz/move`, { method: 'POST', body: JSON.stringify(velocity) }),
+  ptzStop: (id: number) => request(`/api/cameras/${id}/ptz/stop`, { method: 'POST' }),
+  ptzHome: (id: number) => request(`/api/cameras/${id}/ptz/home`, { method: 'POST' }),
+  ptzPresets: (id: number) => request<PtzPreset[]>(`/api/cameras/${id}/ptz/presets`),
+  ptzSavePreset: (id: number, name: string) =>
+    request(`/api/cameras/${id}/ptz/presets`, { method: 'POST', body: JSON.stringify({ name }) }),
+  ptzGotoPreset: (id: number, token: string) =>
+    request(`/api/cameras/${id}/ptz/presets/${encodeURIComponent(token)}/goto`, { method: 'POST' }),
+  ptzRemovePreset: (id: number, token: string) =>
+    request(`/api/cameras/${id}/ptz/presets/${encodeURIComponent(token)}`, { method: 'DELETE' }),
   status: () => request<{ configured: boolean }>('/api/auth/status'),
   setup: (username: string, password: string) =>
     request<CurrentUser>('/api/auth/setup', {

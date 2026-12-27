@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 import { api, ApiError, type Camera, type DetectionFrame, type MotionEvent, type Recording } from '../api';
 import CameraPlayer from '../components/CameraPlayer';
 import RecordedPlayer from '../components/RecordedPlayer';
 import PlaybackBar from '../components/PlaybackBar';
 import ZoomPan from '../components/ZoomPan';
+import PtzPanel from '../components/PtzPanel';
+import { usePtz } from '../lib/usePtz';
 import { DAY_MS, dayStartOf, toDateInput } from '../lib/time';
 
 interface Span {
@@ -15,6 +17,8 @@ interface Layout {
   spans: Record<string, Span>;
   // true = la case prend le format réel de la caméra (hauteur calculée)
   fit: Record<string, boolean>;
+  // 2 = hauteurs proportionnelles à la largeur de l'écran
+  version?: number;
 }
 
 const LAYOUT_KEY = 'vigicore.liveLayout';
@@ -22,9 +26,15 @@ const COLUMNS = 4;
 const MAX_H = 3;
 // Hauteur max d'une case en mode format caméra (en lignes)
 const MAX_FIT_H = 6;
-// Hauteur d'une ligne de grille et espacement (gap-4 = 16px)
-const ROW_PX = 240;
+// Espacement de la grille (gap-4 = 16px)
 const GAP_PX = 16;
+
+// Hauteur d'une ligne, proportionnelle à la largeur : une case 2×2 reste en 16:9 sur tous les écrans
+const rowHeight = (gridWidth: number) => {
+  if (!gridWidth) return 240;
+  const tileW = ((gridWidth - GAP_PX * (COLUMNS - 1)) / COLUMNS) * 2 + GAP_PX;
+  return Math.max(90, ((tileW * 9) / 16 - GAP_PX) / 2);
+};
 const PRESETS: Record<'S' | 'M' | 'L', Span> = {
   S: { w: 1, h: 1 },
   M: { w: 2, h: 2 },
@@ -40,9 +50,14 @@ const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(mi
 function readLayout(): Layout {
   try {
     const parsed = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '');
+    const spans: Record<string, Span> = parsed.spans ?? {};
+    // Ancienne disposition : les hauteurs étaient réglées pour un écran précis, on les ramène à la largeur
+    if (parsed.version !== 2) {
+      for (const span of Object.values(spans)) span.h = Math.min(span.h, span.w);
+    }
     return {
       order: Array.isArray(parsed.order) ? parsed.order : [],
-      spans: parsed.spans ?? {},
+      spans,
       fit: parsed.fit ?? {},
     };
   } catch {
@@ -157,6 +172,11 @@ export default function Live() {
 
   const enabled = useMemo(() => (cameras ?? []).filter((c) => c.enabled && c.rtspUrl), [cameras]);
 
+  const ptz = usePtz(enabled);
+  // Caméra dont le panneau PTZ est ouvert (une seule à la fois)
+  const [ptzId, setPtzId] = useState<number | null>(null);
+  const closePtz = useCallback(() => setPtzId(null), []);
+
   // Ordre d'affichage : ordre sauvegardé, puis les nouvelles caméras à la fin
   const ordered = useMemo(() => {
     const byId = new Map(enabled.map((c) => [c.id, c]));
@@ -167,7 +187,7 @@ export default function Live() {
 
   const saveLayout = (next: Layout) => {
     setLayout(next);
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify({ ...next, version: 2 }));
   };
 
   useEffect(() => {
@@ -197,6 +217,8 @@ export default function Live() {
     saveLayout({ order: [], spans: {}, fit: {} });
   };
 
+  const rowPx = rowHeight(gridWidth);
+
   // Hauteur (en lignes) qui donne à la case le format réel de la caméra, si l'option est active
   const fitSpan = (id: number, span: Span): Span => {
     const aspect = aspects[id];
@@ -204,7 +226,7 @@ export default function Live() {
     const colW = (gridWidth - GAP_PX * (COLUMNS - 1)) / COLUMNS;
     const tileW = span.w * colW + (span.w - 1) * GAP_PX;
     const tileH = tileW / aspect;
-    return { w: span.w, h: clamp(Math.round((tileH + GAP_PX) / (ROW_PX + GAP_PX)), 1, MAX_FIT_H) };
+    return { w: span.w, h: clamp(Math.round((tileH + GAP_PX) / (rowPx + GAP_PX)), 1, MAX_FIT_H) };
   };
 
   const setVideoAspect = (id: number, ratio: number) =>
@@ -214,7 +236,7 @@ export default function Live() {
   const steps = () => {
     const el = gridRef.current;
     const cellW = el ? (el.clientWidth - GAP_PX * (COLUMNS - 1)) / COLUMNS : 1;
-    return { col: cellW + GAP_PX, row: ROW_PX + GAP_PX };
+    return { col: cellW + GAP_PX, row: rowPx + GAP_PX };
   };
 
   // Poignée de déplacement : glisser la tuile sur une autre la place à sa position
@@ -323,7 +345,7 @@ export default function Live() {
       <div
         ref={gridRef}
         className="grid gap-4 grid-cols-1 md:grid-cols-4"
-        style={wide ? { gridAutoRows: `${ROW_PX}px` } : undefined}
+        style={wide ? { gridAutoRows: `${rowPx}px` } : undefined}
       >
         {shownCameras.map((c) => {
           const focused = activeFocus === c.id;
@@ -355,9 +377,24 @@ export default function Live() {
                     name={c.name}
                     onVideoSize={(ratio) => setVideoAspect(c.id, ratio)}
                     frames={c.detectEnabled ? liveDetections[c.id] ?? [] : undefined}
+                    controls={
+                      ptz[c.id] && (
+                        <button
+                          onClick={() => setPtzId((cur) => (cur === c.id ? null : c.id))}
+                          className={`h-6 px-2 rounded ${ptzId === c.id ? 'bg-sky-600 hover:bg-sky-500' : 'bg-slate-700 hover:bg-slate-600'}`}
+                          title="Contrôle PTZ (orientation et zoom)"
+                          aria-pressed={ptzId === c.id}
+                        >
+                          ✥ PTZ
+                        </button>
+                      )
+                    }
                   />
                 )}
               </ZoomPan>
+              {!inPlayback && ptzId === c.id && ptz[c.id] && (
+                <PtzPanel cameraId={c.id} name={c.name} info={ptz[c.id]!} onClose={closePtz} />
+              )}
               <div
                 className="tile-tools absolute top-2 left-24 right-2 hidden md:flex items-center gap-1 rounded-md bg-black/60 p-1 text-xs transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-within:opacity-100"
                 onDoubleClick={stopDoubleClick}

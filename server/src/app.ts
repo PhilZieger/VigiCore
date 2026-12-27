@@ -16,6 +16,7 @@ import { feedbackRoutes } from './routes/feedback.js';
 import { liveRoutes } from './routes/live.js';
 import { diagnosticsRoutes } from './routes/diagnostics.js';
 import { storageRoutes } from './routes/storage.js';
+import { ptzRoutes } from './routes/ptz.js';
 import websocket from '@fastify/websocket';
 
 export async function buildApp() {
@@ -26,8 +27,8 @@ export async function buildApp() {
     trustProxy: config.trustProxy,
   });
 
-  // Flux HLS et détections sollicités chaque seconde : on ne journalise que les erreurs pour ces routes
-  const NOISY_ROUTE = /^\/api\/(streams\/|detections\/live)/;
+  // Flux HLS, détections et commandes PTZ très fréquents : on ne journalise que les erreurs pour ces routes
+  const NOISY_ROUTE = /^\/api\/(streams\/|detections\/live|cameras\/\d+\/ptz\/(move|stop))/;
   app.addHook('onResponse', async (req, reply) => {
     if (NOISY_ROUTE.test(req.url) && reply.statusCode < 400) return;
     req.log.info(
@@ -59,6 +60,7 @@ export async function buildApp() {
   await app.register(liveRoutes);
   await app.register(diagnosticsRoutes);
   await app.register(storageRoutes);
+  await app.register(ptzRoutes);
 
   return app;
 }

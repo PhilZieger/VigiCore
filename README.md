@@ -55,6 +55,10 @@ Le menu **Utilisateurs** (administrateur) permet de créer, changer le rôle, r�
 
 Après 5 mots de passe erronés pour un identifiant (ou 20 essais depuis une même adresse IP), la connexion depuis cette adresse est bloquée 15 minutes. Le compteur est remis à zéro au redémarrage du serveur. Derrière un reverse proxy situé sur une autre machine, indiquez son adresse dans la variable `TRUST_PROXY` (par exemple `loopback,192.168.1.10`) pour que chaque visiteur soit compté séparément.
 
+## Contrôle PTZ
+
+Sur la vue live, un bouton **PTZ** apparaît à côté du volume quand la caméra annonce le PTZ via ONVIF (administrateurs et opérateurs). Maintenez une flèche ou +/− pour bouger, relâchez pour arrêter. Au clavier : flèches, + et −, Échap pour fermer. Vous pouvez enregistrer des positions et y revenir en un clic ; elles sont stockées dans la caméra.
+
 ## Notifications (Discord)
 
 1. Dans Discord, ouvrez le salon voulu → Modifier le salon → Intégrations → Webhooks → Nouveau webhook → Copier l'URL.

@@ -1,5 +1,17 @@
 # Journal des modifications
 
+## 1.1.0 – 27/12/2026
+
+### Ajouts
+- Contrôle PTZ des caméras compatibles : orientation, zoom, vitesse et positions enregistrées (bouton « PTZ » sur la caméra).
+
+### Corrections
+- Vue live : la disposition des caméras s'adapte à la taille de l'écran (1080p, 2K).
+- Vue live : le retard ne s'accumule plus quand le site reste ouvert ou en arrière-plan.
+
+### Mise à jour
+Vos données (dossier `data/`) sont conservées.
+
 ## 1.0.0 – 26/12/2026
 
 ### Ajouts

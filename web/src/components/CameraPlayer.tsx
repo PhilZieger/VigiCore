@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Hls from 'hls.js';
 import type { Detection, DetectionFrame } from '../api';
 
@@ -9,6 +9,8 @@ interface Props {
   onVideoSize?: (ratio: number) => void;
   // Historique des détections (absent si la reconnaissance est désactivée)
   frames?: DetectionFrame[];
+  // Boutons supplémentaires dans la barre du son
+  controls?: ReactNode;
 }
 
 interface AudioPrefs {
@@ -87,6 +89,7 @@ function startMse(
   cameraId: number,
   onFail: () => void,
   onResync: () => void,
+  onLive: () => void,
 ): () => void {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${window.location.host}/api/live/${cameraId}/ws`);
@@ -98,11 +101,13 @@ function startMse(
   let sb: SourceBuffer | null = null;
   let finished = false;
   let openTimer: number | undefined;
-  let syncTimer: number | undefined;
+  let lastSync = 0;
+  // Écart le plus faible constaté entre l'horloge et la dernière image reçue (= flux à l'heure)
+  let minOffset = Infinity;
+  let lateSince = 0;
 
   const cleanup = () => {
     window.clearTimeout(openTimer);
-    window.clearInterval(syncTimer);
     ws.onclose = null;
     ws.onerror = null;
     ws.onmessage = null;
@@ -144,8 +149,11 @@ function startMse(
     if (!chunk) return;
     try {
       sb.appendBuffer(chunk);
-      window.clearTimeout(openTimer);
-      openTimer = undefined;
+      if (openTimer !== undefined) {
+        window.clearTimeout(openTimer);
+        openTimer = undefined;
+        onLive();
+      }
     } catch {
       queue.unshift(chunk);
       if (buffered.length) sb.remove(buffered.start(0), Math.max(buffered.start(0), video.currentTime - 2));
@@ -169,6 +177,37 @@ function startMse(
   video.src = objectUrl;
   openTimer = window.setTimeout(() => fail('aucune image après 8 s'), 8_000);
 
+  // Appelé à chaque trame reçue et non par un minuteur : le navigateur ralentit les minuteurs d'une page cachée
+  const sync = () => {
+    const now = Date.now();
+    const buffered = video.buffered;
+    if (finished || now - lastSync < 500 || !sb || !buffered.length) return;
+    lastSync = now;
+    const end = buffered.end(buffered.length - 1);
+
+    // Les images elles-mêmes arrivent de plus en plus tard (réseau, serveur, file) : on rouvre le flux
+    const offset = now / 1000 - end;
+    minOffset = Math.min(minOffset, offset);
+    if (offset - minOffset <= 3) lateSince = 0;
+    else if (!lateSince) lateSince = now;
+    else if (now - lateSince > 4_000) {
+      resync(`retard accumulé de ${(offset - minOffset).toFixed(1)} s`);
+      return;
+    }
+
+    // Reste proche du direct sans gel : accélération douce (hystérésis), saut uniquement pour un vrai décalage.
+    // Chaque saut de position vide le tampon et provoque un arrêt visible de l'image.
+    const lag = end - video.currentTime;
+    if (lag > 2.5) {
+      video.currentTime = end - 0.5;
+      video.playbackRate = 1;
+    } else if (lag > 0.8) {
+      video.playbackRate = 1.1;
+    } else if (lag < 0.4) {
+      video.playbackRate = 1;
+    }
+  };
+
   ws.onmessage = (event) => {
     if (typeof event.data === 'string') {
       const msg = JSON.parse(event.data) as { type: string; value?: string };
@@ -187,6 +226,7 @@ function startMse(
       return;
     }
     pump();
+    sync();
   };
   ws.onerror = () => fail('erreur WebSocket');
   ws.onclose = (event) =>
@@ -196,22 +236,6 @@ function startMse(
     ws.send(JSON.stringify({ type: 'mse', value: supportedMseCodecs() }));
   };
 
-  // Reste proche du direct sans gel : accélération douce (hystérésis), saut uniquement pour un vrai décalage.
-  // Chaque saut de position vide le tampon et provoque un arrêt visible de l'image.
-  syncTimer = window.setInterval(() => {
-    const buffered = video.buffered;
-    if (!sb || !buffered.length) return;
-    const lag = buffered.end(buffered.length - 1) - video.currentTime;
-    if (lag > 2.5) {
-      video.currentTime = buffered.end(buffered.length - 1) - 0.5;
-      video.playbackRate = 1;
-    } else if (lag > 0.8) {
-      video.playbackRate = 1.1;
-    } else if (lag < 0.4) {
-      video.playbackRate = 1;
-    }
-  }, 500);
-
   return () => {
     if (finished) return;
     finished = true;
@@ -220,7 +244,7 @@ function startMse(
 }
 
 // Lecteur HLS d'une caméra ; relance automatiquement le flux en cas d'échec
-export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Props) {
+export default function CameraPlayer({ cameraId, name, onVideoSize, frames, controls }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -312,7 +336,41 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
     let hls: Hls | null = null;
     let stopMse: (() => void) | null = null;
     // Direct (MSE) par défaut ; repli HLS si go2rtc ou le codec ne le permet pas
-    let useMse = typeof MediaSource !== 'undefined' && supportedMseCodecs() !== '' && !mseBlocked(cameraId);
+    const canMse = typeof MediaSource !== 'undefined' && supportedMseCodecs() !== '';
+    let useMse = canMse && !mseBlocked(cameraId);
+    let mseTimer: number | undefined;
+    let mseRetries = 0;
+    let mseLiveSince = 0;
+
+    const stopPlayers = () => {
+      window.clearTimeout(retryTimer);
+      window.clearTimeout(mseTimer);
+      stopMse?.();
+      stopMse = null;
+      hls?.destroy();
+      hls = null;
+      hlsRef.current = null;
+      if (video.getAttribute('src') === src) {
+        video.removeAttribute('src');
+        video.load();
+      }
+    };
+    const retryMse = () => {
+      stopPlayers();
+      useMse = true;
+      start();
+    };
+    // Le HLS a plusieurs secondes de retard : on retente le direct (30 s, 1 min, 2 min, puis toutes les 5 min)
+    const fallBackToHls = () => {
+      mseFailed.set(cameraId, Date.now());
+      useMse = false;
+      if (mseLiveSince && Date.now() - mseLiveSince > 60_000) mseRetries = 0;
+      // Direct jamais obtenu (codec illisible) : 3 essais suffisent, pour ne pas couper l'image sans fin
+      if (!mseLiveSince && mseRetries >= 3) return;
+      window.clearTimeout(mseTimer);
+      mseTimer = window.setTimeout(retryMse, Math.min(300_000, 30_000 * 2 ** mseRetries));
+      mseRetries++;
+    };
 
     const start = () => {
       setStatus('loading');
@@ -322,14 +380,16 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
           cameraId,
           () => {
             stopMse = null;
-            mseFailed.set(cameraId, Date.now());
-            useMse = false;
-            clientLog(cameraId, 'Repli sur HLS (direct indisponible 20 s)');
+            fallBackToHls();
+            clientLog(cameraId, 'Repli sur HLS (direct indisponible, nouvel essai plus tard)');
             start();
           },
           () => {
             stopMse = null;
             start();
+          },
+          () => {
+            mseLiveSince = Date.now();
           },
         );
         video.addEventListener('playing', () => setStatus('live'), { once: true });
@@ -379,9 +439,33 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
     };
     video.addEventListener('canplay', ensurePlaying);
 
+    // Page cachée : sans le son, on coupe le flux pour repartir du direct au retour, sans retard accumulé
+    let suspended = false;
+    let hideTimer: number | undefined;
+    const onVisibility = () => {
+      window.clearTimeout(hideTimer);
+      if (document.hidden) {
+        // Délai : un aller-retour rapide entre onglets ne recharge pas la caméra
+        hideTimer = window.setTimeout(() => {
+          if (!video.muted && video.volume > 0) return;
+          suspended = true;
+          stopPlayers();
+          setStatus('loading');
+        }, 5_000);
+      } else if (suspended) {
+        suspended = false;
+        useMse = canMse;
+        start();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     start();
+    // Direct mis de côté par un affichage précédent de la page : on le retente aussi
+    if (canMse && !useMse) mseTimer = window.setTimeout(retryMse, MSE_RETRY_MS);
+    onVisibility();
     const startCheck = window.setTimeout(() => {
-      if (!video.paused && video.getVideoPlaybackQuality().totalVideoFrames > 0) return;
+      if (suspended || (!video.paused && video.getVideoPlaybackQuality().totalVideoFrames > 0)) return;
       clientLog(
         cameraId,
         `Image absente après 10 s : pause=${video.paused}, readyState=${video.readyState}, images=${video.getVideoPlaybackQuality().totalVideoFrames}, position=${video.currentTime.toFixed(1)}, erreur=${video.error?.message ?? 'aucune'}`,
@@ -406,8 +490,7 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
         if (stopMse) {
           stopMse();
           stopMse = null;
-          mseFailed.set(cameraId, Date.now());
-          useMse = false;
+          fallBackToHls();
         }
         hls?.destroy();
         hls = null;
@@ -417,8 +500,11 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
     }, 2_000);
     return () => {
       window.clearTimeout(retryTimer);
+      window.clearTimeout(mseTimer);
       window.clearInterval(watchdog);
       window.clearTimeout(startCheck);
+      window.clearTimeout(hideTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
       video.removeEventListener('canplay', ensurePlaying);
       stopMse?.();
       hls?.destroy();
@@ -477,7 +563,10 @@ export default function CameraPlayer({ cameraId, name, onVideoSize, frames }: Pr
       <div
         className="absolute bottom-2 right-2 flex items-center gap-2 rounded-md bg-black/60 px-2 py-1 text-xs"
         onDoubleClick={(e) => e.stopPropagation()}
+        // Sans cela, l'image zoomée capture le pointeur et le clic sur les boutons est perdu
+        onPointerDown={(e) => e.stopPropagation()}
       >
+        {controls}
         {frames && (
           <label className="hidden sm:flex items-center gap-1" title="Décale les boîtes IA pour compenser leur retard">
             <span>Boîtes {boxOffset} ms</span>
