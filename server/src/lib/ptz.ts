@@ -24,6 +24,8 @@ export interface PtzSession {
   caps: PtzCapabilities;
 }
 
+const SCHEMA = 'http://www.onvif.org/ver10/schema';
+
 // Sans nouvelle commande du navigateur pendant ce délai, le serveur arrête la caméra
 const AUTO_STOP_MS = 2500;
 // Sécurité côté caméra, au cas où le serveur s'arrêterait pendant un mouvement
@@ -106,21 +108,31 @@ export function ptzRun<T>(camera: PtzCamera, command: (session: PtzSession) => P
   return job;
 }
 
+/*
+ * Requête construite ici : la bibliothèque n'indique pas l'espace de noms de PanTilt et Zoom,
+ * et les caméras strictes répondent alors « HTTP 400 ». Seuls les axes en mouvement sont envoyés.
+ */
+async function continuousMove({ cam, profileToken, caps }: PtzSession, v: PtzVelocity): Promise<void> {
+  const velocity = {
+    ...(caps.panTilt && (v.pan || v.tilt) && { PanTilt: { $: { xmlns: SCHEMA, x: v.pan, y: v.tilt } } }),
+    ...(caps.zoom && v.zoom && { Zoom: { $: { xmlns: SCHEMA, x: v.zoom } } }),
+  };
+  const send = (timeout?: string) =>
+    cam.ptz.request({
+      ContinuousMove: { ProfileToken: profileToken, Velocity: velocity, ...(timeout && { Timeout: timeout }) },
+    });
+  try {
+    await send(`PT${MOVE_TIMEOUT_MS / 1000}S`);
+  } catch {
+    // Quelques caméras refusent le paramètre de durée
+    await send();
+  }
+}
+
 export async function ptzMove(camera: PtzCamera, v: PtzVelocity): Promise<void> {
   clearTimeout(stopTimers.get(camera.id));
   try {
-    await ptzRun(camera, async ({ cam, profileToken, caps }) => {
-      const velocity = {
-        ...(caps.panTilt && { panTilt: { x: v.pan, y: v.tilt } }),
-        ...(caps.zoom && { zoom: { x: v.zoom } }),
-      };
-      try {
-        await cam.ptz.continuousMove({ profileToken, velocity, timeout: MOVE_TIMEOUT_MS });
-      } catch {
-        // Quelques caméras refusent le paramètre de durée
-        await cam.ptz.continuousMove({ profileToken, velocity });
-      }
-    });
+    await ptzRun(camera, (session) => continuousMove(session, v));
   } finally {
     clearTimeout(stopTimers.get(camera.id));
     stopTimers.set(

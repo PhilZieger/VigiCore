@@ -1,5 +1,10 @@
 # Journal des modifications
 
+## 1.1.1 – 28/12/2026
+
+### Corrections
+- PTZ : les caméras strictes refusaient les commandes de mouvement (erreur HTTP 400).
+
 ## 1.1.0 – 27/12/2026
 
 ### Ajouts

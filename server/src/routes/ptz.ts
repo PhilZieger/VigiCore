@@ -34,6 +34,7 @@ async function withCamera<T>(id: string, reply: FastifyReply, action: (camera: P
   try {
     return (await action(camera)) ?? { ok: true };
   } catch (err) {
+    reply.log.warn({ cameraId: camera.id, err }, 'Commande PTZ refusée');
     return reply.code(502).send({ error: `PTZ : ${(err as Error).message}` });
   }
 }
